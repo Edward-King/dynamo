@@ -199,8 +199,10 @@ body.has-bg-image::before {
     }
 }
 
-/* Breadcrumb navigation, with the Share album button at the right end */
+/* Breadcrumb navigation, with the Slideshow and Share album buttons at the
+   right end. Positioned so the slideshow panel can hang below it. */
 .breadcrumb-bar {
+    position: relative;
     display: -webkit-box;
     display: flex;
     -webkit-box-align: center;
@@ -294,7 +296,8 @@ body.has-bg-image::before {
     }
 }
 
-.share-album-btn:active {
+.share-album-btn:active,
+.slideshow-btn.is-open {
     background: #e8eef7;
 }
 
@@ -313,6 +316,194 @@ body.has-bg-image::before {
 
     .share-album-btn span {
         display: none;
+    }
+}
+
+/* Slideshow settings panel, under the Slideshow button (script.js lines
+   its right edge up with the button; on phones it spans the bar). */
+.slideshow-panel {
+    position: absolute;
+    top: calc(100% - 12px);
+    right: 0;
+    z-index: 400;
+    width: 340px;
+    max-width: calc(100vw - 24px);
+    padding: 16px 18px 18px;
+    border-radius: 12px;
+    background: #ffffff;
+    color: #222222;
+    box-shadow: 0 10px 40px rgba(0, 0, 0, 0.35);
+}
+
+.slideshow-panel[hidden] {
+    display: none;
+}
+
+.slideshow-panel-title {
+    margin: 0 44px 14px 0;
+    font-size: 1.05rem;
+    font-weight: 600;
+}
+
+.slideshow-row {
+    display: -webkit-box;
+    display: flex;
+    -webkit-box-align: center;
+    align-items: center;
+    gap: 12px;
+}
+
+.slideshow-row label {
+    -webkit-box-flex: 1;
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.slideshow-stepper {
+    display: -webkit-box;
+    display: flex;
+    -webkit-flex-shrink: 0;
+    flex-shrink: 0;
+    border: 1px solid #b8b8b8;
+    border-radius: 8px;
+    overflow: hidden;
+}
+
+.slideshow-stepper.is-invalid {
+    border-color: #c62828;
+}
+
+.slideshow-step {
+    width: 44px;
+    min-height: 44px;
+    border: none;
+    background: #ffffff;
+    color: #1a5fb4;
+    font: inherit;
+    font-size: 1.3rem;
+    line-height: 1;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+}
+
+.slideshow-step:disabled {
+    color: #b0b0b0;
+    cursor: default;
+}
+
+.slideshow-interval {
+    width: 52px;
+    min-height: 44px;
+    border: none;
+    border-left: 1px solid #dddddd;
+    border-right: 1px solid #dddddd;
+    border-radius: 0;
+    color: #222222;
+    background: #ffffff;
+    text-align: center;
+    /* 16px stops iOS Safari zooming in when the box gets focus. */
+    font-size: 16px;
+    font-family: inherit;
+}
+
+.slideshow-step:focus-visible,
+.slideshow-interval:focus-visible {
+    outline: 2px solid #1a5fb4;
+    outline-offset: -2px;
+}
+
+.slideshow-hint {
+    margin: 6px 0 14px;
+    color: #666666;
+    font-size: 0.85rem;
+    text-align: right;
+}
+
+.slideshow-hint.is-error {
+    color: #c62828;
+}
+
+.slideshow-check {
+    display: -webkit-box;
+    display: flex;
+    -webkit-box-align: center;
+    align-items: center;
+    gap: 10px;
+    min-height: 44px;
+    cursor: pointer;
+}
+
+.slideshow-check input {
+    width: 20px;
+    height: 20px;
+    margin: 0;
+    accent-color: #1a5fb4;
+    cursor: pointer;
+}
+
+.slideshow-summary {
+    margin: 4px 0 16px;
+    color: #666666;
+    font-size: 0.85rem;
+    line-height: 1.4;
+}
+
+.slideshow-panel-actions {
+    display: -webkit-box;
+    display: flex;
+    -webkit-box-pack: end;
+    justify-content: flex-end;
+    gap: 10px;
+}
+
+.slideshow-cancel,
+.slideshow-start {
+    display: -webkit-inline-box;
+    display: inline-flex;
+    -webkit-box-align: center;
+    align-items: center;
+    gap: 6px;
+    min-height: 44px;
+    padding: 0 18px;
+    border-radius: 22px;
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+}
+
+.slideshow-cancel {
+    border: 1px solid rgba(0, 0, 0, 0.18);
+    background: #ffffff;
+    color: #1a5fb4;
+}
+
+.slideshow-start {
+    border: none;
+    background: #1a5fb4;
+    color: #ffffff;
+}
+
+.slideshow-start svg {
+    width: 16px;
+    height: 16px;
+}
+
+.slideshow-start:disabled {
+    opacity: 0.5;
+    cursor: default;
+}
+
+.slideshow-cancel:focus-visible,
+.slideshow-start:focus-visible {
+    outline: 2px solid #1a5fb4;
+    outline-offset: 2px;
+}
+
+@media screen and (max-width: 600px) {
+    .slideshow-panel {
+        width: auto;
+        max-width: none;
     }
 }
 
@@ -645,6 +836,22 @@ body.has-bg-image::before {
     outline-offset: 2px;
 }
 
+/* An author display rule would otherwise beat the hidden attribute. */
+.lightbox-action[hidden],
+.slideshow-progress[hidden] {
+    display: none;
+}
+
+/* Pause / Play: one icon at a time. */
+.lightbox-slideshow-toggle .icon-play,
+.lightbox-modal.is-paused .lightbox-slideshow-toggle .icon-pause {
+    display: none;
+}
+
+.lightbox-modal.is-paused .lightbox-slideshow-toggle .icon-play {
+    display: inline;
+}
+
 .lightbox-download.is-busy {
     opacity: 0.6;
     cursor: progress;
@@ -799,6 +1006,108 @@ body.has-bg-image::before {
     .lightbox-notice {
         -webkit-transition: none;
         transition: none;
+    }
+}
+
+/* Slideshow mode. Full screen (where supported) is the viewer itself; this
+   keeps it black and edge to edge there. */
+.lightbox-modal:-webkit-full-screen {
+    width: 100%;
+    height: 100%;
+    background-color: #000000;
+}
+
+.lightbox-modal:fullscreen {
+    width: 100%;
+    height: 100%;
+    background-color: #000000;
+}
+
+.lightbox-modal.is-slideshow .lightbox-content {
+    max-width: 94vw;
+    max-height: 84vh;
+    -webkit-animation: slideshowFade 0.6s ease forwards;
+    animation: slideshowFade 0.6s ease forwards;
+}
+
+/* Controls fade out after a few quiet seconds (see wakeSlideshowControls);
+   any movement, key or tap brings them back. */
+.lightbox-modal.is-slideshow .lightbox-close,
+.lightbox-modal.is-slideshow .lightbox-actions,
+.lightbox-modal.is-slideshow .lightbox-btn {
+    -webkit-transition: opacity 0.4s ease;
+    transition: opacity 0.4s ease;
+}
+
+.lightbox-modal.slideshow-idle {
+    cursor: none;
+}
+
+.lightbox-modal.slideshow-idle .lightbox-close,
+.lightbox-modal.slideshow-idle .lightbox-actions,
+.lightbox-modal.slideshow-idle .lightbox-btn {
+    opacity: 0;
+    pointer-events: none;
+}
+
+/* Time left on the current photo: a thin line along the bottom edge. */
+.slideshow-progress {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 100000;
+    height: 3px;
+    background: rgba(255, 255, 255, 0.15);
+    pointer-events: none;
+}
+
+.slideshow-progress-bar {
+    width: 100%;
+    height: 100%;
+    background: rgba(255, 255, 255, 0.7);
+    -webkit-transform: scaleX(0);
+    transform: scaleX(0);
+    -webkit-transform-origin: left center;
+    transform-origin: left center;
+}
+
+.slideshow-progress.is-running .slideshow-progress-bar {
+    -webkit-animation: slideshowProgress var(--slideshow-duration, 5000ms) linear forwards;
+    animation: slideshowProgress var(--slideshow-duration, 5000ms) linear forwards;
+}
+
+@-webkit-keyframes slideshowFade {
+    from { opacity: 0; }
+    to { opacity: 1; }
+}
+
+@keyframes slideshowFade {
+    from { opacity: 0; }
+    to { opacity: 1; }
+}
+
+@-webkit-keyframes slideshowProgress {
+    from { -webkit-transform: scaleX(0); }
+    to { -webkit-transform: scaleX(1); }
+}
+
+@keyframes slideshowProgress {
+    from { transform: scaleX(0); }
+    to { transform: scaleX(1); }
+}
+
+/* No fades or moving progress line for people who ask for less motion. */
+@media (prefers-reduced-motion: reduce) {
+    .lightbox-modal.is-slideshow .lightbox-close,
+    .lightbox-modal.is-slideshow .lightbox-actions,
+    .lightbox-modal.is-slideshow .lightbox-btn {
+        -webkit-transition: none;
+        transition: none;
+    }
+
+    .slideshow-progress {
+        display: none;
     }
 }
 
