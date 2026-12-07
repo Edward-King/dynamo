@@ -11,16 +11,53 @@
 
 <div class="page-content">
 
-    <!-- Breadcrumb trail for portfolio navigation, with the album's share
-         button at the right end (hidden until an album has loaded). -->
+    <!-- Breadcrumb trail for portfolio navigation, with the album's
+         Slideshow and Share buttons at the right end (hidden until an album
+         has loaded; Slideshow also needs at least one photo). -->
     <div class="breadcrumb-bar">
         <nav id="breadcrumb" class="breadcrumb" aria-label="Portfolio path"></nav>
+        <button id="slideshowBtn" class="share-album-btn slideshow-btn" type="button" aria-label="Slideshow settings" title="Play a slideshow of this album" aria-haspopup="dialog" aria-expanded="false" aria-controls="slideshowPanel" hidden>
+            <svg class="share-link-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <path d="M8 5v14l11-7z" fill="currentColor"/>
+            </svg>
+            <span>Slideshow</span>
+        </button>
         <button id="shareAlbumBtn" class="share-album-btn" type="button" aria-label="Share album link" title="Share a link to this album" hidden>
             <svg class="share-link-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
                 <path d="M10 14a4.5 4.5 0 0 0 6.4 0l3.2-3.2a4.5 4.5 0 0 0-6.4-6.4L11.6 6M14 10a4.5 4.5 0 0 0-6.4 0l-3.2 3.2a4.5 4.5 0 0 0 6.4 6.4l1.6-1.6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
             </svg>
             <span id="shareAlbumLabel">Share album</span>
         </button>
+
+        <!-- Slideshow settings, opened by the Slideshow button. Uses only the
+             photos in this album (never its sub-albums); see script.js. -->
+        <div id="slideshowPanel" class="slideshow-panel" role="dialog" aria-modal="false" aria-labelledby="slideshowPanelTitle" hidden>
+            <p id="slideshowPanelTitle" class="slideshow-panel-title">Slideshow</p>
+            <form id="slideshowForm" novalidate>
+                <div class="slideshow-row">
+                    <label for="slideshowInterval">Seconds per photo</label>
+                    <div id="slideshowStepper" class="slideshow-stepper">
+                        <button id="slideshowLess" class="slideshow-step" type="button" aria-label="Fewer seconds">&minus;</button>
+                        <input id="slideshowInterval" class="slideshow-interval" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="2" value="5" autocomplete="off" aria-describedby="slideshowIntervalHint">
+                        <button id="slideshowMore" class="slideshow-step" type="button" aria-label="More seconds">+</button>
+                    </div>
+                </div>
+                <p id="slideshowIntervalHint" class="slideshow-hint" aria-live="polite">2 to 60 seconds</p>
+                <label class="slideshow-check">
+                    <input id="slideshowShuffle" type="checkbox">
+                    <span>Shuffle</span>
+                </label>
+                <p id="slideshowSummary" class="slideshow-summary"></p>
+                <div class="slideshow-panel-actions">
+                    <button id="slideshowCancel" class="slideshow-cancel" type="button">Cancel</button>
+                    <button id="slideshowStart" class="slideshow-start" type="submit">
+                        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M8 5v14l11-7z" fill="currentColor"/></svg>
+                        Start
+                    </button>
+                </div>
+            </form>
+            <button id="slideshowPanelClose" class="link-popover-close" type="button" aria-label="Close">&times;</button>
+        </div>
     </div>
 
     <!-- Sub-portfolio ("folder") tiles -->
@@ -39,6 +76,17 @@
 
     <!-- Photo actions, side by side left of the close button. -->
     <div class="lightbox-actions">
+        <!-- Pause / Play, shown only while a slideshow is running. -->
+        <button id="slideshowToggleBtn" class="lightbox-action lightbox-slideshow-toggle" type="button" aria-label="Pause slideshow" title="Pause (Space)" hidden>
+            <svg class="lightbox-download-icon icon-pause" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" fill="currentColor"/>
+            </svg>
+            <svg class="lightbox-download-icon icon-play" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <path d="M8 5v14l11-7z" fill="currentColor"/>
+            </svg>
+            <span id="slideshowToggleLabel" class="lightbox-download-label">Pause</span>
+        </button>
+
         <!-- Copy link / Share link: hands out a link to the photo on screen.
              "Share link" opens the system share sheet on touch devices; see
              script.js. Text label hidden on narrow screens. -->
@@ -73,6 +121,11 @@
 
     <img id="lightboxImg" class="lightbox-content" src="" alt="" decoding="async">
     <div id="lightboxCaption" class="lightbox-caption"></div>
+
+    <!-- Time left on the current slideshow photo. -->
+    <div id="slideshowProgress" class="slideshow-progress" aria-hidden="true" hidden>
+        <div class="slideshow-progress-bar"></div>
+    </div>
 </div>
 
 <!-- Shown when a link can't be copied automatically (plain-HTTP setups):

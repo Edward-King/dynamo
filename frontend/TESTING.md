@@ -6,8 +6,9 @@ devices (share sheets, the Photos app, download folders), so they're
 checked by hand. Run the full list when the lightbox, `common.js`,
 `script.js`, or `style.css` changes; run only the Download section for
 download-only changes, only the Page background section for
-background-only changes, and only the Share links and Link previews
-sections for share-only changes.
+background-only changes, only the Share links and Link previews
+sections for share-only changes, and only the Slideshow section for
+slideshow-only changes.
 
 Before starting: proxy running, `PROXY_BASE_URL` in `common.js` pointing at
 it, and at least one portfolio with two or more photos (one with a
@@ -136,6 +137,40 @@ height `600`) so the first preview isn't slow.
 | V5 | Server | `curl -s "<link>" \| grep og:` | `og:title`, `og:description`, `og:url`, `og:image` (with `https://` on a TLS site), plus `og:image:width`/`height` for photo links |
 | V6 | Any browser | Open a shared link, then press Back | You return to where you clicked the link (the preview page isn't left in history) |
 
+## Slideshow
+
+Use an album with three or more photos, a sub-album with photos of its own,
+and one photo whose name is long enough to wrap. Clear the saved settings
+first (DevTools > Application > Local Storage > delete
+`photoshare.slideshow`).
+
+| # | Where | Steps | Expected |
+|---|-------|-------|----------|
+| S1 | Any desktop browser | Open an album | **Slideshow** (play icon) sits left of **Share album** in the breadcrumb bar, same style. Hidden in an empty album and while an album is loading |
+| S2 | Any desktop browser | Click **Slideshow** | Panel opens under the button, right edges lined up. Seconds per photo reads **5** and is selected; Shuffle is off; the note says "in full screen" |
+| S3 | Any desktop browser | In the panel, click **-** until it stops; then **+** until it stops; then use the Up/Down arrow keys in the box | Stops at 2 and 60; the matching button greys out at each end |
+| S4 | Any desktop browser | Type `90`, then `1`, then `abc`, then clear the box | Each time: red outline, "Enter a number from 2 to 60." and **Start** greyed out. Typing `7` clears the error |
+| S5 | Any desktop browser | Press Escape; reopen and click **Cancel**; reopen and click elsewhere on the page | The panel closes each time and nothing starts. Escape and Cancel return focus to the Slideshow button |
+| S6 | Desktop Chrome, Firefox and Safari | Set 2 seconds, Shuffle off, click **Start** | Full screen, first photo with its name. A thin line along the bottom fills over 2 seconds, then the next photo shows. Photos come in grid order |
+| S7 | Any desktop browser | Let S6 run to the end | After the last photo's time: leaves full screen, "Slideshow finished" shows, the viewer stays on the last photo. It doesn't wrap to the first |
+| S8 | Any desktop browser | Start with Shuffle on; note each name | Every photo of the album shows exactly once, in a different order from the grid (repeat if it happens to match), then S7's ending |
+| S9 | Any desktop browser | Start a slideshow in an album that has sub-albums | Only the album's own photos show; none from its sub-albums |
+| S10 | Any desktop browser | During a slideshow press Space; wait longer than the interval; press Space again | Pauses (button reads **Play**, line stops, controls stay visible), then resumes with the current photo getting its full time |
+| S11 | Any desktop browser | During a slideshow press the right arrow on the last photo, and the left arrow on the first | Right on the last ends the slideshow (S7). Left on the first stays put and restarts its time. Arrows elsewhere step and restart the time |
+| S12 | Any desktop browser | Start a slideshow and keep the mouse still for 3 seconds; then move it | The controls and pointer fade out, then come back on movement. Clicking the dark area brings them back and doesn't close the viewer |
+| S13 | Any desktop browser | During a slideshow press Escape, then Escape again | The first leaves full screen and ends the slideshow (viewer stays on the photo); the second closes the viewer |
+| S14 | Any desktop browser | During a slideshow click the close button (x) | The viewer closes and full screen ends; focus is back on the Slideshow button; Back then leaves the album (it doesn't reopen a photo) |
+| S15 | Any desktop browser | During a slideshow click **Copy link**, then start again and click **Download** | Each one ends the slideshow and leaves full screen first, then works as usual (L1, D1) |
+| S16 | Any desktop browser | During a slideshow switch to another tab for longer than the interval, then come back | It's paused while hidden and carries on when you come back |
+| S17 | Any desktop browser | Run a slideshow, close it, reload the page, open the panel | It shows the seconds and Shuffle setting from last time |
+| S18 | Any desktop browser, DevTools throttled to **Slow 4G** | Start a 2-second slideshow of large originals | A photo's time (the bottom line) starts only once it has appeared; no photo is skipped. Network shows the next photo loading while the current one shows |
+| S19 | iPhone Safari | Tap the play icon (icon only, no text), then **Start** | The panel spans the screen width; the number keypad comes up for the box. The note doesn't mention full screen; the slideshow plays in the normal viewer. Swipes step; a tap brings the controls back without closing |
+| S20 | iPad Safari and Android Chrome | Same as S6, using touch | Full screen; swipes step; a tap brings the controls back. Leaving full screen with the system gesture ends the slideshow |
+| S21 | Android Chrome or desktop Chrome on a laptop | Start a 60-second slideshow and leave it alone for longer than the screen-off time | The screen stays on while it plays and can sleep again once it ends |
+| S22 | Any desktop browser with "reduce motion" turned on in the OS | Run a slideshow | No fade between photos and no moving bottom line; everything else as S6 |
+| S23 | iPhone Safari (share-sheet device) | Pause a slideshow, then tap the save button | The share sheet opens with the photo on screen (as D6) |
+| S24 | Any desktop browser that last loaded the site before this change | Visit once | The gallery works; the Slideshow button appears after a reload |
+
 ## Caching after deploys
 
 Run on the real server, through Apache (not a local static server). Replace
@@ -155,7 +190,7 @@ Run on the real server, through Apache (not a local static server). Replace
 |---|---|---|
 | R1 | Right-click the lightbox photo on desktop | Browser menu with "Save Image As..." |
 | R2 | Long-press the lightbox photo on iPhone / Android | System menu with "Save to Photos" / "Download image" |
-| R3 | Arrow keys, Escape, backdrop click, swipe | Navigate / close as before |
+| R3 | Arrow keys, Escape, backdrop click, swipe (no slideshow running) | Navigate / close as before, and arrows still wrap from the last photo to the first |
 | R4 | Tab through the lightbox with the keyboard | Copy link and Download buttons get a visible focus ring; Enter/Space activates them |
 | R5 | Phone layout (portrait) | Copy link, Download and close buttons don't overlap; all easy to tap |
 | R6 | Page background and folder icons | Still load (the full-image responses gained a `Vary: Origin` header) |

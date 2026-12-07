@@ -16,6 +16,9 @@
 // Share buttons hand out /gallery/share?p=<album>[&i=<photo>] links: a small
 // proxy page with link-preview tags that sends people on to this page.
 //
+// The Slideshow button plays the photos of the open album (never its
+// sub-albums) in the photo viewer, in full screen where the browser allows.
+//
 // The page background follows the open portfolio: loadPortfolio() asks
 // common.js to show that portfolio's icon image (or the fallback gradient).
 //
@@ -251,6 +254,8 @@ async function loadPortfolio(portUuid, displayName) {
     setStatus('Loading\u2026', false);
     dom.folderGrid.innerHTML = '';
     dom.grid.innerHTML = '';
+    // The photo list is about to change: no slideshow of the old one.
+    updateSlideshowButton(false);
 
     // Started separately and not awaited with the requests below, so a slow
     // or failed background can't delay or break the folders and images.
@@ -277,6 +282,7 @@ async function loadPortfolio(portUuid, displayName) {
             setStatus('', false);
         }
         updateShareAlbumButton();
+        updateSlideshowButton();
         return true;
     } catch (err) {
         // An outdated load failing must not put an error over the
@@ -288,6 +294,7 @@ async function loadPortfolio(portUuid, displayName) {
             true
         );
         updateShareAlbumButton(false);
+        updateSlideshowButton(false);
         return false;
     }
 }
@@ -458,6 +465,7 @@ async function openFromAddress() {
             applyPortfolioBackground(root.id);
             showUnavailable("This album isn't available any more.");
             updateShareAlbumButton(false);
+            updateSlideshowButton(false);
             return;
         }
 
@@ -503,6 +511,7 @@ function initGallery() {
 
 // options.history: 'push' (default) gives the open photo its own history
 // entry; 'none' leaves history alone (the caller handles it).
+// options.focus: the control to focus (default: the close button).
 function openLightbox(index, triggerEl, options = {}) {
     currentIndex = index;
     lastFocusedThumbnail = triggerEl || document.activeElement;
@@ -510,7 +519,7 @@ function openLightbox(index, triggerEl, options = {}) {
 
     dom.lightbox.style.display = 'flex';
     document.body.style.overflow = 'hidden';
-    dom.closeBtn.focus();
+    (options.focus || dom.closeBtn).focus();
 
     if (options.history !== 'none') {
         recordHistory('push');
@@ -534,13 +543,16 @@ function updateLightboxContent() {
     dom.lightboxCaption.textContent = caption;
 
     // On share-sheet devices, get the file ready now so a tap on Save can
-    // open the share sheet immediately (see prepareShareFile).
-    prepareShareFile(item);
+    // open the share sheet immediately (see prepareShareFile). Not while a
+    // slideshow is playing: that would download every photo twice. It's
+    // prepared when the slideshow pauses or ends instead.
+    if (!slideshow.active || slideshow.paused) prepareShareFile(item);
 }
 
 // options.history: 'auto' (default) takes the photo out of the address;
 // 'none' when Back/Forward already did.
 function closeLightbox(options = {}) {
+    stopSlideshow({ closing: true });
     const wasOpen = isLightboxOpen();
     dom.lightbox.style.display = 'none';
     document.body.style.overflow = '';
@@ -606,6 +618,11 @@ function closeLightbox(options = {}) {
 
 function navigateLightbox(direction) {
     if (currentImages.length === 0) return;
+    // Arrows, swipes and the < > buttons follow the slideshow's own order.
+    if (slideshow.active) {
+        stepSlideshow(direction);
+        return;
+    }
     currentIndex = (currentIndex + direction + currentImages.length) % currentImages.length;
     updateLightboxContent();
     recordHistory('replace');
@@ -841,6 +858,8 @@ async function shareImage(item) {
 function handleDownload() {
     const item = currentImages[currentIndex];
     if (!downloadAvailable || !item || downloadBusy) return;
+    // Leaves full screen too, so the share sheet and notices can show.
+    stopSlideshow();
     if (SHARE_MODE) shareImage(item);
     else startFileDownload(item);
 }
@@ -1050,6 +1069,8 @@ function shareCurrentPhoto() {
     const item = currentImages[currentIndex];
     const node = currentPortfolio();
     if (!shareLinkAvailable || !item || !node || !node.id) return;
+    // The copy box sits outside the viewer, so it can't show in full screen.
+    stopSlideshow();
     copyOrShareLink(shareUrl(node.id, item.id), item.name || item.alternate_name || 'Photo', dom.shareLinkBtn);
 }
 
@@ -1096,6 +1117,539 @@ function initLinkPopover() {
             closeLinkPopover(false);
         }
     });
+}
+
+// ---------------------------------------------------------------------------
+// Slideshow
+//
+// The Slideshow button (next to Share album) opens a small settings panel:
+// seconds per photo (2 to 60, default 5) and Shuffle. Start plays the photos
+// of the open album -- currentImages, so never its sub-albums -- in the
+// photo viewer:
+//
+//   * Each photo shows once, with its name, then the slideshow stops on the
+//     last one ("Slideshow finished"). Shuffle picks a random order up
+//     front; the grid's order is left alone.
+//   * A photo's time starts only once it has loaded, so big originals on a
+//     slow connection aren't skipped. The next photo loads in the background.
+//   * Full screen where the browser allows it (not iPhone Safari, which
+//     keeps the normal full-window viewer). Leaving full screen ends the
+//     slideshow; so does Escape, the close button, Copy link or Download.
+//   * Space or the Pause button pauses; arrows, swipes and the < > buttons
+//     step and restart the timer. Hiding the tab pauses until it's back.
+//   * The controls fade out after a few seconds without mouse movement and
+//     come back on any movement, key or tap.
+//   * The screen is kept awake where the browser supports it.
+//
+// The settings are remembered in this browser (localStorage).
+// ---------------------------------------------------------------------------
+
+const SLIDESHOW_MIN_SECONDS = 2;
+const SLIDESHOW_MAX_SECONDS = 60;
+const SLIDESHOW_DEFAULT_SECONDS = 5;
+const SLIDESHOW_SETTINGS_KEY = 'photoshare.slideshow';
+const SLIDESHOW_IDLE_MS = 3000;
+
+// True once the bootstrap has found every part of the slideshow markup.
+let slideshowAvailable = false;
+
+const slideshow = {
+    active: false,
+    paused: false,
+    // Paused because the tab was hidden (resumes when it's shown again).
+    pausedByHidden: false,
+    // Indices into currentImages, in play order, and where we are in it.
+    order: [],
+    position: 0,
+    intervalMs: SLIDESHOW_DEFAULT_SECONDS * 1000,
+    timer: null,
+    // Bumped whenever the pending "photo has loaded" wait is out of date.
+    loadToken: 0,
+    preload: null,
+    usingFullscreen: false,
+    wakeLock: null,
+    idleTimer: null,
+};
+
+function fullscreenSupported() {
+    const el = document.documentElement;
+    return !!(el.requestFullscreen || el.webkitRequestFullscreen) &&
+        !!(document.fullscreenEnabled || document.webkitFullscreenEnabled);
+}
+
+function fullscreenElement() {
+    return document.fullscreenElement || document.webkitFullscreenElement || null;
+}
+
+// Must run inside the click/Enter that started the slideshow: browsers only
+// allow full screen in direct response to the user.
+function enterFullscreen(el) {
+    if (!fullscreenSupported()) return;
+    const request = el.requestFullscreen || el.webkitRequestFullscreen;
+    try {
+        slideshow.usingFullscreen = true;
+        const result = request.call(el);
+        if (result && typeof result.catch === 'function') {
+            result.catch((err) => {
+                // Refused (e.g. a permissions policy): the full-window
+                // viewer still works.
+                console.warn('Full screen not available; using the normal viewer.', err);
+                slideshow.usingFullscreen = false;
+            });
+        }
+    } catch (err) {
+        console.warn('Full screen not available; using the normal viewer.', err);
+        slideshow.usingFullscreen = false;
+    }
+}
+
+function exitFullscreen() {
+    if (fullscreenElement() !== dom.lightbox) return;
+    const exit = document.exitFullscreen || document.webkitExitFullscreen;
+    if (!exit) return;
+    try {
+        const result = exit.call(document);
+        if (result && typeof result.catch === 'function') result.catch(() => {});
+    } catch (_) { /* already left */ }
+}
+
+function onFullscreenChange() {
+    // Leaving full screen (Escape, the browser's own controls, or a
+    // gesture) ends the slideshow; the viewer stays on the current photo.
+    if (slideshow.active && slideshow.usingFullscreen && fullscreenElement() !== dom.lightbox) {
+        slideshow.usingFullscreen = false;
+        stopSlideshow();
+    }
+}
+
+async function acquireWakeLock() {
+    if (!slideshow.active || slideshow.wakeLock || !navigator.wakeLock ||
+        typeof navigator.wakeLock.request !== 'function' || document.hidden) return;
+    try {
+        const lock = await navigator.wakeLock.request('screen');
+        if (!slideshow.active) {
+            lock.release().catch(() => {});
+            return;
+        }
+        slideshow.wakeLock = lock;
+        // The browser drops it when the tab is hidden.
+        lock.addEventListener('release', () => {
+            if (slideshow.wakeLock === lock) slideshow.wakeLock = null;
+        });
+    } catch (_) {
+        // Not allowed here (e.g. battery saver): the screen may dim as usual.
+    }
+}
+
+function releaseWakeLock() {
+    const lock = slideshow.wakeLock;
+    slideshow.wakeLock = null;
+    if (lock) lock.release().catch(() => {});
+}
+
+// --- Settings ---------------------------------------------------------------
+
+// A whole number of seconds in range, or null.
+function parseSlideshowSeconds(text) {
+    const value = String(text || '').trim();
+    if (!/^\d{1,2}$/.test(value)) return null;
+    const seconds = Number(value);
+    return seconds >= SLIDESHOW_MIN_SECONDS && seconds <= SLIDESHOW_MAX_SECONDS ? seconds : null;
+}
+
+function loadSlideshowSettings() {
+    let saved = null;
+    try {
+        saved = JSON.parse(window.localStorage.getItem(SLIDESHOW_SETTINGS_KEY) || 'null');
+    } catch (_) {
+        saved = null; // Storage blocked or unreadable: use the defaults.
+    }
+    const seconds = saved && Number.isInteger(saved.seconds) &&
+        saved.seconds >= SLIDESHOW_MIN_SECONDS && saved.seconds <= SLIDESHOW_MAX_SECONDS
+        ? saved.seconds : SLIDESHOW_DEFAULT_SECONDS;
+    return { seconds, shuffle: !!(saved && saved.shuffle === true) };
+}
+
+function saveSlideshowSettings(settings) {
+    try {
+        window.localStorage.setItem(SLIDESHOW_SETTINGS_KEY, JSON.stringify(settings));
+    } catch (_) { /* private browsing etc.: not remembered, still works */ }
+}
+
+// --- Button and settings panel ----------------------------------------------
+
+// Shown once an album with at least one photo is on screen.
+function updateSlideshowButton(visible = true) {
+    if (!slideshowAvailable) return;
+    const node = currentPortfolio();
+    const show = !!(visible && node && node.id && currentImages.length > 0);
+    dom.slideshowBtn.hidden = !show;
+    if (!show) closeSlideshowPanel(false);
+}
+
+function isSlideshowPanelOpen() {
+    return slideshowAvailable && !dom.slideshowPanel.hidden;
+}
+
+// The panel hangs under the Slideshow button, right edges lined up. On
+// phones it spans the breadcrumb bar instead.
+function positionSlideshowPanel() {
+    if (!isSlideshowPanelOpen()) return;
+    const panel = dom.slideshowPanel;
+    if (window.matchMedia('(max-width: 600px)').matches) {
+        panel.style.left = '0';
+        panel.style.right = '0';
+        return;
+    }
+    const bar = panel.parentElement.getBoundingClientRect();
+    const button = dom.slideshowBtn.getBoundingClientRect();
+    panel.style.left = 'auto';
+    panel.style.right = `${Math.max(0, bar.right - button.right)}px`;
+}
+
+function validateSlideshowForm() {
+    const seconds = parseSlideshowSeconds(dom.slideshowInterval.value);
+    const valid = seconds !== null;
+    dom.slideshowStepper.classList.toggle('is-invalid', !valid);
+    dom.slideshowInterval.setAttribute('aria-invalid', valid ? 'false' : 'true');
+    dom.slideshowHint.classList.toggle('is-error', !valid);
+    dom.slideshowHint.textContent = valid
+        ? `${SLIDESHOW_MIN_SECONDS} to ${SLIDESHOW_MAX_SECONDS} seconds`
+        : `Enter a number from ${SLIDESHOW_MIN_SECONDS} to ${SLIDESHOW_MAX_SECONDS}.`;
+    dom.slideshowStart.disabled = !valid;
+    const current = Number.parseInt(dom.slideshowInterval.value, 10);
+    dom.slideshowLess.disabled = valid && current <= SLIDESHOW_MIN_SECONDS;
+    dom.slideshowMore.disabled = valid && current >= SLIDESHOW_MAX_SECONDS;
+    return seconds;
+}
+
+function stepSlideshowSeconds(delta) {
+    const current = Number.parseInt(dom.slideshowInterval.value, 10);
+    const base = Number.isNaN(current) ? SLIDESHOW_DEFAULT_SECONDS : current;
+    const next = Math.min(SLIDESHOW_MAX_SECONDS, Math.max(SLIDESHOW_MIN_SECONDS, base + delta));
+    dom.slideshowInterval.value = String(next);
+    validateSlideshowForm();
+}
+
+function openSlideshowPanel() {
+    if (!slideshowAvailable || currentImages.length === 0) return;
+    closeLinkPopover(false);
+    hideNotice();
+    const settings = loadSlideshowSettings();
+    dom.slideshowInterval.value = String(settings.seconds);
+    dom.slideshowShuffle.checked = settings.shuffle;
+    const where = breadcrumbTrail.length <= 1 ? 'gallery' : 'album';
+    dom.slideshowSummary.textContent = fullscreenSupported()
+        ? `Shows each photo in this ${where} once, with its name, in full screen.`
+        : `Shows each photo in this ${where} once, with its name.`;
+    validateSlideshowForm();
+    dom.slideshowPanel.hidden = false;
+    dom.slideshowBtn.setAttribute('aria-expanded', 'true');
+    dom.slideshowBtn.classList.add('is-open');
+    positionSlideshowPanel();
+    dom.slideshowInterval.focus();
+    dom.slideshowInterval.select();
+}
+
+function closeSlideshowPanel(restoreFocus = true) {
+    if (!isSlideshowPanelOpen()) return;
+    dom.slideshowPanel.hidden = true;
+    dom.slideshowBtn.setAttribute('aria-expanded', 'false');
+    dom.slideshowBtn.classList.remove('is-open');
+    if (restoreFocus && !dom.slideshowBtn.hidden) dom.slideshowBtn.focus();
+}
+
+function onSlideshowSubmit(e) {
+    e.preventDefault();
+    const seconds = validateSlideshowForm();
+    if (seconds === null) {
+        dom.slideshowInterval.focus();
+        return;
+    }
+    const shuffle = dom.slideshowShuffle.checked;
+    saveSlideshowSettings({ seconds, shuffle });
+    closeSlideshowPanel(false);
+    // Still inside the click/Enter, so full screen is allowed.
+    startSlideshow(seconds, shuffle);
+}
+
+// --- Playback ---------------------------------------------------------------
+
+function shuffledIndices(count) {
+    const order = Array.from({ length: count }, (_, i) => i);
+    for (let i = order.length - 1; i > 0; i -= 1) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [order[i], order[j]] = [order[j], order[i]];
+    }
+    return order;
+}
+
+function startSlideshow(seconds, shuffle) {
+    if (!slideshowAvailable || currentImages.length === 0 || slideshow.active) return;
+    const order = shuffle
+        ? shuffledIndices(currentImages.length)
+        : currentImages.map((_, i) => i);
+
+    slideshow.active = true;
+    slideshow.paused = false;
+    slideshow.pausedByHidden = false;
+    slideshow.order = order;
+    slideshow.position = 0;
+    slideshow.intervalMs = seconds * 1000;
+
+    dom.lightbox.classList.add('is-slideshow');
+    dom.lightbox.classList.remove('is-paused', 'slideshow-idle');
+    dom.slideshowToggleBtn.hidden = false;
+    dom.slideshowProgress.hidden = false;
+    updateSlideshowToggle();
+
+    // Focus goes to Pause (not Close) so Space can't close the viewer.
+    // Closing returns focus to the Slideshow button.
+    openLightbox(order[0], dom.slideshowBtn, { focus: dom.slideshowToggleBtn });
+    enterFullscreen(dom.lightbox);
+    acquireWakeLock();
+    scheduleSlideshowAdvance();
+    preloadNextSlideshowPhoto();
+    wakeSlideshowControls();
+}
+
+// Shows slideshow photo number `position` (in play order).
+function showSlideshowPhoto(position) {
+    slideshow.position = position;
+    currentIndex = slideshow.order[position];
+    updateLightboxContent();
+    // Keeps the address on the photo on screen (at most one change every
+    // 2 seconds, well inside Safari's limit), so a reload lands on it.
+    recordHistory('replace');
+    scheduleSlideshowAdvance();
+    preloadNextSlideshowPhoto();
+}
+
+function stepSlideshow(direction) {
+    const next = slideshow.position + direction;
+    if (next >= slideshow.order.length) {
+        finishSlideshow();
+    } else if (next < 0) {
+        // Already on the first photo: just restart its time.
+        scheduleSlideshowAdvance();
+    } else {
+        showSlideshowPhoto(next);
+    }
+}
+
+function advanceSlideshow() {
+    slideshow.timer = null;
+    if (!slideshow.active || slideshow.paused) return;
+    stepSlideshow(1);
+}
+
+// Resolves once the viewer's photo has loaded (or failed -- a broken photo
+// still gets its time, then the slideshow moves on).
+function whenLightboxImageReady() {
+    const img = dom.lightboxImg;
+    if (img.complete && img.naturalWidth > 0) return Promise.resolve();
+    return new Promise((resolve) => {
+        const done = () => {
+            img.removeEventListener('load', done);
+            img.removeEventListener('error', done);
+            resolve();
+        };
+        img.addEventListener('load', done);
+        img.addEventListener('error', done);
+    });
+}
+
+// (Re)starts the current photo's time, once it has loaded.
+function scheduleSlideshowAdvance() {
+    clearTimeout(slideshow.timer);
+    slideshow.timer = null;
+    const token = ++slideshow.loadToken;
+    resetSlideshowProgress();
+    if (!slideshow.active || slideshow.paused) return;
+    whenLightboxImageReady().then(() => {
+        if (token !== slideshow.loadToken || !slideshow.active || slideshow.paused) return;
+        startSlideshowProgress();
+        slideshow.timer = setTimeout(advanceSlideshow, slideshow.intervalMs);
+    });
+}
+
+function preloadNextSlideshowPhoto() {
+    const index = slideshow.order[slideshow.position + 1];
+    const item = index === undefined ? null : currentImages[index];
+    if (!item) {
+        slideshow.preload = null;
+        return;
+    }
+    const img = new Image();
+    // Same CORS mode as the viewer's <img>, so the browser can reuse it.
+    if (dom.lightboxImg.crossOrigin) img.crossOrigin = dom.lightboxImg.crossOrigin;
+    img.decoding = 'async';
+    img.src = `${PROXY_BASE_URL}${item.full_url}`;
+    slideshow.preload = img;
+}
+
+function resetSlideshowProgress() {
+    if (!dom.slideshowProgress) return;
+    dom.slideshowProgress.classList.remove('is-running');
+}
+
+function startSlideshowProgress() {
+    const bar = dom.slideshowProgress;
+    bar.style.setProperty('--slideshow-duration', `${slideshow.intervalMs}ms`);
+    bar.classList.remove('is-running');
+    void bar.offsetWidth; // Restart the CSS animation.
+    bar.classList.add('is-running');
+}
+
+function updateSlideshowToggle() {
+    const paused = slideshow.paused;
+    dom.lightbox.classList.toggle('is-paused', paused);
+    dom.slideshowToggleLabel.textContent = paused ? 'Play' : 'Pause';
+    dom.slideshowToggleBtn.setAttribute('aria-label', paused ? 'Resume slideshow' : 'Pause slideshow');
+    dom.slideshowToggleBtn.title = paused ? 'Play (Space)' : 'Pause (Space)';
+}
+
+function setSlideshowPaused(paused) {
+    if (!slideshow.active || slideshow.paused === paused) return;
+    slideshow.paused = paused;
+    updateSlideshowToggle();
+    if (paused) {
+        clearTimeout(slideshow.timer);
+        slideshow.timer = null;
+        slideshow.loadToken += 1;
+        resetSlideshowProgress();
+        // Ready for Save while paused (see updateLightboxContent).
+        if (!document.hidden) prepareShareFile(currentImages[currentIndex]);
+    } else {
+        // Resuming gives the photo on screen its full time again.
+        scheduleSlideshowAdvance();
+    }
+    wakeSlideshowControls();
+}
+
+function toggleSlideshowPause() {
+    slideshow.pausedByHidden = false;
+    setSlideshowPaused(!slideshow.paused);
+}
+
+function finishSlideshow() {
+    stopSlideshow();
+    showNotice('Slideshow finished');
+}
+
+// Ends the slideshow; the viewer stays open on the current photo unless
+// options.closing (closeLightbox is closing it anyway).
+function stopSlideshow(options = {}) {
+    if (!slideshow.active) return;
+    slideshow.active = false;
+    slideshow.paused = false;
+    slideshow.pausedByHidden = false;
+    clearTimeout(slideshow.timer);
+    slideshow.timer = null;
+    slideshow.loadToken += 1;
+    slideshow.preload = null;
+    clearTimeout(slideshow.idleTimer);
+    slideshow.idleTimer = null;
+
+    dom.lightbox.classList.remove('is-slideshow', 'is-paused', 'slideshow-idle');
+    resetSlideshowProgress();
+    dom.slideshowProgress.hidden = true;
+    const toggleHadFocus = document.activeElement === dom.slideshowToggleBtn;
+    dom.slideshowToggleBtn.hidden = true;
+
+    releaseWakeLock();
+    if (slideshow.usingFullscreen) {
+        slideshow.usingFullscreen = false;
+        exitFullscreen();
+    }
+
+    if (!options.closing && isLightboxOpen()) {
+        prepareShareFile(currentImages[currentIndex]);
+        if (toggleHadFocus) dom.closeBtn.focus();
+    }
+}
+
+// Shows the controls again and hides them after a few quiet seconds
+// (never while paused).
+function wakeSlideshowControls() {
+    if (!slideshow.active) return;
+    dom.lightbox.classList.remove('slideshow-idle');
+    clearTimeout(slideshow.idleTimer);
+    slideshow.idleTimer = null;
+    if (slideshow.paused) return;
+    slideshow.idleTimer = setTimeout(() => {
+        if (slideshow.active && !slideshow.paused) dom.lightbox.classList.add('slideshow-idle');
+    }, SLIDESHOW_IDLE_MS);
+}
+
+function onSlideshowVisibilityChange() {
+    if (!slideshow.active) return;
+    if (document.hidden) {
+        if (!slideshow.paused) {
+            setSlideshowPaused(true);
+            slideshow.pausedByHidden = true;
+        }
+    } else {
+        if (slideshow.pausedByHidden) {
+            slideshow.pausedByHidden = false;
+            setSlideshowPaused(false);
+        }
+        acquireWakeLock();
+    }
+}
+
+function initSlideshow() {
+    slideshowAvailable = !!(dom.slideshowBtn && dom.slideshowPanel && dom.slideshowForm &&
+        dom.slideshowStepper && dom.slideshowInterval && dom.slideshowLess && dom.slideshowMore &&
+        dom.slideshowHint && dom.slideshowShuffle && dom.slideshowSummary && dom.slideshowCancel &&
+        dom.slideshowStart && dom.slideshowPanelClose && dom.slideshowToggleBtn &&
+        dom.slideshowToggleLabel && dom.slideshowProgress);
+    if (!slideshowAvailable) {
+        // Page markup is older than this script (see downloadAvailable).
+        if (dom.slideshowBtn) dom.slideshowBtn.hidden = true;
+        console.warn('Slideshow markup not found in the page; slideshows are unavailable until the page is reloaded.');
+        return;
+    }
+
+    dom.slideshowBtn.addEventListener('click', () => {
+        if (isSlideshowPanelOpen()) closeSlideshowPanel();
+        else openSlideshowPanel();
+    });
+    dom.slideshowForm.addEventListener('submit', onSlideshowSubmit);
+    dom.slideshowInterval.addEventListener('input', validateSlideshowForm);
+    dom.slideshowLess.addEventListener('click', () => stepSlideshowSeconds(-1));
+    dom.slideshowMore.addEventListener('click', () => stepSlideshowSeconds(1));
+    dom.slideshowCancel.addEventListener('click', () => closeSlideshowPanel());
+    dom.slideshowPanelClose.addEventListener('click', () => closeSlideshowPanel());
+    dom.slideshowPanel.addEventListener('keydown', (e) => {
+        // Keys typed here are for the panel only (not the site menu).
+        e.stopPropagation();
+        if (e.key === 'Escape') {
+            e.preventDefault();
+            closeSlideshowPanel();
+        } else if (e.target === dom.slideshowInterval && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+            e.preventDefault();
+            stepSlideshowSeconds(e.key === 'ArrowUp' ? 1 : -1);
+        }
+    });
+    // Tapping or clicking anywhere else closes it.
+    document.addEventListener('pointerdown', (e) => {
+        if (isSlideshowPanelOpen() && !dom.slideshowPanel.contains(e.target) &&
+            !dom.slideshowBtn.contains(e.target)) {
+            closeSlideshowPanel(false);
+        }
+    });
+    window.addEventListener('resize', positionSlideshowPanel);
+
+    dom.slideshowToggleBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        toggleSlideshowPause();
+    });
+    dom.lightbox.addEventListener('mousemove', wakeSlideshowControls);
+    dom.lightbox.addEventListener('pointerdown', wakeSlideshowControls);
+    document.addEventListener('fullscreenchange', onFullscreenChange);
+    document.addEventListener('webkitfullscreenchange', onFullscreenChange);
+    document.addEventListener('visibilitychange', onSlideshowVisibilityChange);
 }
 
 function initSwipeGestures() {
@@ -1145,11 +1699,34 @@ document.addEventListener('DOMContentLoaded', () => {
     dom.linkPopoverCopy = document.getElementById('linkPopoverCopy');
     dom.linkPopoverHint = document.getElementById('linkPopoverHint');
     dom.linkPopoverClose = document.getElementById('linkPopoverClose');
+    dom.slideshowBtn = document.getElementById('slideshowBtn');
+    dom.slideshowPanel = document.getElementById('slideshowPanel');
+    dom.slideshowForm = document.getElementById('slideshowForm');
+    dom.slideshowStepper = document.getElementById('slideshowStepper');
+    dom.slideshowInterval = document.getElementById('slideshowInterval');
+    dom.slideshowLess = document.getElementById('slideshowLess');
+    dom.slideshowMore = document.getElementById('slideshowMore');
+    dom.slideshowHint = document.getElementById('slideshowIntervalHint');
+    dom.slideshowShuffle = document.getElementById('slideshowShuffle');
+    dom.slideshowSummary = document.getElementById('slideshowSummary');
+    dom.slideshowCancel = document.getElementById('slideshowCancel');
+    dom.slideshowStart = document.getElementById('slideshowStart');
+    dom.slideshowPanelClose = document.getElementById('slideshowPanelClose');
+    dom.slideshowToggleBtn = document.getElementById('slideshowToggleBtn');
+    dom.slideshowToggleLabel = document.getElementById('slideshowToggleLabel');
+    dom.slideshowProgress = document.getElementById('slideshowProgress');
 
     if (!dom.grid || !dom.lightbox) return;
 
     dom.lightbox.addEventListener('click', (e) => {
-        if (e.target === dom.lightbox) closeLightbox();
+        if (e.target !== dom.lightbox) return;
+        // During a slideshow a tap on the backdrop brings the controls back
+        // (they fade out after a few seconds) rather than closing.
+        if (slideshow.active) {
+            wakeSlideshowControls();
+            return;
+        }
+        closeLightbox();
     });
 
     dom.prevBtn.addEventListener('click', (e) => { e.stopPropagation(); navigateLightbox(-1); });
@@ -1183,11 +1760,32 @@ document.addEventListener('DOMContentLoaded', () => {
         dom.shareAlbumBtn.addEventListener('click', shareCurrentAlbum);
     }
 
+    // Slideshow. Like Download, it switches itself off if an older cached
+    // page doesn't have its markup.
+    initSlideshow();
+
     initSwipeGestures();
 
     document.addEventListener('keydown', (e) => {
         if (!isLightboxOpen()) return;
         const plain = !e.ctrlKey && !e.metaKey && !e.altKey;
+        if (slideshow.active) {
+            wakeSlideshowControls();
+            if ((e.key === ' ' || e.key === 'Spacebar') && plain) {
+                // A focused button handles Space itself (as a click).
+                if (e.target && e.target.tagName === 'BUTTON') return;
+                e.preventDefault();
+                toggleSlideshowPause();
+                return;
+            }
+            if (e.key === 'Escape') {
+                // First Escape ends the slideshow; the next closes the viewer
+                // (matches full screen, where the browser takes the first one).
+                e.preventDefault();
+                stopSlideshow();
+                return;
+            }
+        }
         if (e.key === 'ArrowLeft') navigateLightbox(-1);
         else if (e.key === 'ArrowRight') navigateLightbox(1);
         else if (e.key === 'Escape') closeLightbox();
